@@ -1,1 +1,53 @@
 
+name: Build Kazoi APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Kazoi.zip nằm ở gốc repo, giải nén ngay trên máy chủ GitHub
+      - name: Giải nén Kazoi.zip
+        run: unzip -q Kazoi.zip
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+
+      - name: Cài NDK và SDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Build kazoimesh.aar
+        working-directory: Kazoi/mesh-core
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          go get tailscale.com@latest golang.org/x/mobile@latest
+          go mod tidy
+          mkdir -p ../app/libs
+          gomobile bind -v -target=android -androidapi 31 \
+            -javapkg=com.kazoi.app -o ../app/libs/kazoimesh.aar .
+
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+
+      - name: Build APK
+        working-directory: Kazoi
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kazoi-debug-apk
+          path: Kazoi/app/build/outputs/apk/debug/*.apk
